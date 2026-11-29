@@ -1,0 +1,97 @@
+================================================================================
+RUST 3D SOFTWARE RASTERIZER — ARCHITECTURE & MENTAL MODEL
+================================================================================
+
+1. THE BUILDING BLOCKS (DATA HIERARCHY: POINT TO WORLD)
+--------------------------------------------------------------------------------
+Everything in 3D graphics is built hierarchically out of tiny primitives:
+
+* Vertex (Plural: Vertices)
+  A single point in 3D space (x, y, z), optionally carrying extra data like
+  color or a surface normal.
+
+* Triangle
+  A set of 3 vertices. Every 3D model is just a bag of flat triangles stitched
+  together at their edges. Three points always lie on a single flat plane,
+  which makes filling them with pixels fast and unambiguous.
+
+* Mesh
+  A static blueprint of a shape (e.g., a cube or spaceship centered at 0,0,0).
+  Made of:
+  - A list of vertices: Vec<Vec3>
+  - A list of index triplets: Vec<[usize; 3]> (which 3 vertices form each triangle)
+
+* Object / Entity (Model or Instance)
+  A Mesh paired with a Transform (position, rotation, scale). This lets you
+  place 50 cubes in your world using the same Mesh data in memory.
+
+* Scene / World
+  A container holding Vec<Object> (all objects in the world), a Camera, and
+  optional Lights.
+
+
+2. PROJECT FILE STRUCTURE (THE ONLY 5 ABSTRACTIONS YOU NEED)
+--------------------------------------------------------------------------------
+* math.rs (Vec3, Mat4)
+  Simple value types with #[derive(Copy, Clone)] so Rust treats them like
+  plain numbers instead of moving ownership on every vector operation.
+
+* framebuffer.rs (Framebuffer)
+  Holds width, height, color_buffer: Vec<u32>, and depth_buffer: Vec<f32>,
+  along with clear() and set_pixel(x, y, color, depth).
+
+* mesh.rs (Vertex, Triangle, Mesh)
+  Stores geometry blueprints (vertices + triangle indices).
+
+* camera.rs (Camera)
+  Holds position, target, and fov; builds the View and Projection matrices.
+
+* rasterizer.rs (draw_line, draw_triangle, render_mesh)
+  The core pipeline functions taking a Mesh, Camera, and &mut Framebuffer.
+
+
+3. THE SHAPE OF THE ENGINE (THE FRAME LOOP)
+--------------------------------------------------------------------------------
+Every pass through the loop produces one still frame (60+ FPS = motion):
+
+  [ START FRAME ]
+    1. Handle Input   -> Move camera or rotate an object based on input
+    2. Update World   -> (Later: physics engine steps positions/velocities here)
+    3. Clear Buffers  -> Wipe color_buffer to black, reset depth_buffer to infinity
+    4. Render Scene   -> Loop over every Object in World:
+                         - Transform vertices from 3D World -> 2D Screen
+                         - Rasterize (color in) every triangle onto Framebuffer
+    5. Present        -> Blit finished Framebuffer pixels to the OS window
+  [ END FRAME ]
+
+
+4. THE RENDERING PIPELINE (INSIDE STEP 4)
+--------------------------------------------------------------------------------
+When drawing one triangle, the rasterizer runs a fixed assembly line on its
+3 vertices:
+
+  1. Model Transform (Local -> World)
+     Move, rotate, and scale the mesh's vertices to where the object sits.
+
+  2. View Transform (World -> Camera)
+     Shift the entire world so the camera is at (0, 0, 0) looking down Z.
+
+  3. Projection (3D -> 2D)
+     Divide x and y by z (perspective divide). Larger z (farther away) shrinks
+     toward the screen center, creating 3D depth.
+
+  4. Rasterization (2D Triangle -> Pixels)
+     Loop over pixels inside the 2D triangle, interpolate depth using
+     barycentric coordinates, check depth_buffer so closer triangles cover
+     farther ones, and write the final color to color_buffer.
+
+
+5. RUST GOTCHAS TO KEEP IN MIND
+--------------------------------------------------------------------------------
+* Derive Copy, Clone on math structs (Vec3, Mat4) so arithmetic doesn't consume
+  variables.
+* Screen coordinates come out of math as f32/i32; cast to usize and clamp
+  bounds before indexing into color_buffer[y * width + x].
+* Pass &mut Framebuffer explicitly into draw functions rather than hiding
+  state in globals.
+================================================================================
